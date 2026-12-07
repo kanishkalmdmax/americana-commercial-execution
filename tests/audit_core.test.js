@@ -218,10 +218,9 @@ test('corrections apply on accept; a closed store leaves future plans and the ac
   FD.dispatch('CORRECTION_DECIDE', { id: add(a, 'CORR_SHELF', shelf).id, accept: true }); assert.strictEqual(a.shelf, shelf);
   const prof = a.profile === 'AP_SCHOOL' ? 'AP_MEDICAL' : 'AP_SCHOOL'; FD.dispatch('CORRECTION_DECIDE', { id: add(a, 'CORR_PROFILE', prof).id, accept: true }); assert.strictEqual(a.profile, prof);
   // closed
-  const before = FD.kpiStatus(st, van, T).parts.active.jp;
   FD.dispatch('CORRECTION_DECIDE', { id: add(b, 'CORR_CLOSED').id, accept: true });
   assert.strictEqual(b.closed, T); assert.ok(!planned(van).includes(b.id)); assert.ok(!st.recs.some(r => r.store === b.id && r.date >= T && r.outcome === null));
-  assert.strictEqual(FD.kpiStatus(st, van, T).parts.active.jp, before - 1);
+  assert.ok(!FD.kpiStatus(st, van, T).tips.some(x => x.stores.includes(b.id) && x.k === 'NOBUY'), 'a closed store is not asked for an order');
   let day = FD.addDays(T, 1); while (!b.days.includes(FD.dow(day)) || !FD.isSellingDay(day)) day = FD.addDays(day, 1);
   FD.ensureDay(st, day); assert.ok(!st.visits.some(v => v.store === b.id && v.date === day));
   assert.ok(!FD.peers(st, a).some(p => p.id === b.id) || a.label !== b.label);

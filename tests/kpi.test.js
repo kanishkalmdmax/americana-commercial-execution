@@ -66,3 +66,20 @@ test('December targets: %, status, stores, product groups, Friday, month edge, n
   p = FD.kpiStatus(mk('RYD_01', [['A', '2026-12-10', cake, 100]]), 'X', day);
   assert.strictEqual(p.likely, null); assert.strictEqual(p.pot, null);
 });
+
+test('Stores status by selling days gone; tips read sales only, never the plan', () => {
+  const FD = load(9); FD.init(7, { storage: null });
+  const cake = FD.SKUS.find(k => k.category !== 'other').code;
+  const mk = (route, orders) => ({ dv: 0, lang: 'en', clock: { date: '2026-12-10', time: '07:00' }, covers: [], recs: [], returns: [], visits: [], rules: {},
+    world: { vsrs: [{ id: 'X', route, kind: 'sales' }], stores: [] }, orders: orders.map(([store, date, sku, value]) => ({ store, date, sku, value, units: 1, vsr: 'X' })) });
+  const stores = n => Array.from({ length: n }, (_, i) => ['S' + i, '2026-12-02', cake, 10]);
+  // Rahim (RYD 03, 92) on 10 Dec: 8 of 27 selling days gone -> 92 x 8 / 27 = 27.3, so 28 stores are On track
+  assert.strictEqual(FD.kpiStatus(mk('RYD_03', stores(27)), 'X', '2026-12-10').parts.active.status, 'AT_RISK');
+  assert.strictEqual(FD.kpiStatus(mk('RYD_03', stores(28)), 'X', '2026-12-10').parts.active.status, 'ON_TRACK');
+  assert.strictEqual(FD.kpiStatus(mk('RYD_03', stores(92)), 'X', '2026-12-10').parts.active.status, 'DONE');
+  // Get an order from: his customers last month that have not bought this month
+  const p = FD.kpiStatus(mk('RYD_03', [['A', '2026-11-20', cake, 10], ['B', '2026-11-21', cake, 10], ['A', '2026-12-02', cake, 10]]), 'X', '2026-12-10');
+  const nobuy = p.tips.find(x => x.k === 'NOBUY');
+  assert.deepStrictEqual(nobuy.stores, ['B']);
+  assert.ok(!p.tips.some(x => x.k === 'UNVISITED'), 'no plan-based tip');
+});

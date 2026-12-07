@@ -528,17 +528,10 @@
     // bonus amounts stay empty while FD.BONUS_PENDING (Finance has not confirmed the bonus rules)
     cake.pay = grocery.pay = null;
 
-    // monthly JP = stores on his plan this month so far (weekly cycles cover the month); falls back to assigned stores before the first plan
-    const planned = new Set(st.visits.filter(v => v.vsr === vsrId && !v.offPlan && v.date >= m0 && v.date <= monthEnd(d)).map(v => v.store));
-    // a store closed for good is out of the active-store count
-    const jp = st.world.stores.filter(s => !(s.closed && s.closed <= d) && (planned.size ? planned.has(s.id) : s.vsr === vsrId && s.days && s.days.length));
+    // Stores: any store invoiced this month counts, on the plan or off it; pace by selling days gone, no plan needed
     const bought = new Set(orders.map(o => o.store));
-    const seen = new Set(st.visits.filter(v => v.vsr === vsrId && v.status === 'DONE' && v.date >= m0 && v.date <= d).map(v => v.store));
-    // off-plan invoices count too (Americana, 28 Oct): the target is 90% of the plan, any invoiced store counts
     const need = mt ? mt.active : 0, invoiced = bought.size;
-    // each JP store is planned at least once a month, so stores not yet visited are still reachable
-    const reachable = invoiced + jp.filter(s => !seen.has(s.id) && !bought.has(s.id)).length * 0.9;
-    const active = { done: invoiced, need, jp: jp.length, status: !need ? null : invoiced >= need ? 'DONE' : reachable >= need ? 'ON_TRACK' : 'AT_RISK' };
+    const active = { done: invoiced, need, status: !need ? null : invoiced >= need ? 'DONE' : invoiced >= need * daysGone / daysAll ? 'ON_TRACK' : 'AT_RISK' };
 
     const mine = st.world.stores.filter(s => s.vsr === vsrId);
     const owed = mine.reduce((a, s) => a + (s.openAr || 0), 0);
@@ -557,19 +550,24 @@
     // FD.BONUS only orders the tips (bigger part of the plan first); no amount is shown
     const stake = k => !parts[k].status || parts[k].status === 'DONE' ? 0 : FD.BONUS[k], risk = k => parts[k].status === 'AT_RISK';
     const tips = [];
-    if (active.status !== 'DONE') {
-      const unvisited = jp.filter(s => !seen.has(s.id) && !bought.has(s.id)), noBuy = jp.filter(s => seen.has(s.id) && !bought.has(s.id));
-      if (unvisited.length) tips.push({ k: 'UNVISITED', stake: stake('active'), risk: risk('active'), n: unvisited.length, stores: unvisited.map(s => s.id) });
-      if (noBuy.length) tips.push({ k: 'NOBUY', stake: stake('active'), risk: risk('active'), n: noBuy.length, stores: noBuy.map(s => s.id) });
+    // tips read sales only, never the plan: the salesman cannot change his plan
+    if (active.status !== 'DONE') { // his customers last month who have not bought yet this month
+      const pm0 = FD.addDays(m0, -1).slice(0, 8) + '01';
+      const last = new Set(st.orders.filter(o => o.vsr === vsrId && o.value > 0 && o.date >= pm0 && o.date < m0).map(o => o.store));
+      const closed = id => { const x = st.world.stores.find(s => s.id === id); return x && x.closed && x.closed <= d; };
+      const noBuy = [...last].filter(id => !bought.has(id) && !closed(id)); // a store closed for good is not asked for an order
+      if (noBuy.length) tips.push({ k: 'NOBUY', stake: stake('active'), risk: risk('active'), n: noBuy.length, stores: noBuy });
     }
     if (grocery.status !== 'DONE') {
       const cakeOnly = [...bought].filter(id => !orders.some(o => o.store === id && isGrocery(o.sku)));
       if (cakeOnly.length) tips.push({ k: 'GROCERY', stake: stake('grocery'), risk: risk('grocery'), n: cakeOnly.length, stores: cakeOnly });
     }
-    // cake grows through range, not more of the same: point at plan stores buying fewer core products than his median store
-    if (cake.status !== 'DONE') { const rs = jp.map(s => FD.storeRange(st, s.id, d)).sort((a, b) => a - b), med = Math.max(1, rs[rs.length >> 1] || 0);
-      const low = jp.filter(s => FD.storeRange(st, s.id, d) < med);
-      if (low.length) tips.push({ k: 'RANGE', stake: stake('cake'), risk: risk('cake'), n: low.length, stores: low.map(s => s.id) }); }
+    // cake grows through range: stores he sold to in the last 4 weeks that buy fewer core products than his middle store
+    if (cake.status !== 'DONE') { const from = FD.addDays(d, -28);
+      const recent = [...new Set(st.orders.filter(o => o.vsr === vsrId && o.value > 0 && o.date > from && o.date <= d).map(o => o.store))];
+      const rs = recent.map(id => FD.storeRange(st, id, d)).sort((a, b) => a - b), med = Math.max(1, rs[rs.length >> 1] || 0);
+      const low = recent.filter(id => FD.storeRange(st, id, d) < med);
+      if (low.length) tips.push({ k: 'RANGE', stake: stake('cake'), risk: risk('cake'), n: low.length, stores: low }); }
     if (collect.status === 'AT_RISK' && late.length) tips.push({ k: 'COLLECT', stake: stake('collect'), risk: risk('collect'), n: late.length, stores: late.map(s => s.id) });
     return { target, daysAll, daysLeft, parts, pot, likely, yesterday, tips: tips.filter(x => x.stake > 0).sort((a, b) => b.risk - a.risk || b.stake - a.stake) };
   };
