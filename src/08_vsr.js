@@ -680,7 +680,7 @@
   const KPI_KEYS = ['cake', 'grocery', 'active', 'collect'];
   const m0 = n => FD.fmt.money0(n);
   const bar = (done, goal, tone) => h('div', { class: 'progress pay-bar' }, h('i', { class: tone, style: { width: Math.min(100, goal ? 100 * done / goal : 0) + '%' } }));
-  const pc = (v, goal) => goal ? Math.round(100 * v / goal) : 0; // salesman sees % of target, never SAR sales (Americana, 16 Nov)
+  const pc = (v, goal) => goal ? Math.floor(100 * v / goal) : 0; // salesman sees % of target, never SAR sales (Americana, 16 Nov)
   const vsTarget = (v, goal) => { const p = pc(v, goal);
     return p >= 100 ? h('span', { class: 'delta up' }, t('ME_TARGET_MET')) : h('span', { class: 'delta down' }, t('ME_NOT_MET')); };
   const pctBig = (v, goal, ofKey, noKey = 'ME_NO_TARGET') => h('div', { class: 'row between' }, h('span', { class: 'row', style: { gap: '6px', alignItems: 'baseline' } },
@@ -703,16 +703,18 @@
       h('button', { type: 'button', class: 'me-pick' + (pick ? ' on' : ''), 'aria-label': t('ME_PICK'), on: { click: () => FD.datePick({ title: t('ME_PICK'), value: pick ? per.from : null, min: FD.HIST_START, max: FD.addDays(today(), -1), onPick: set }) } },
         I('calendar', 's16'), h('span', null, pick ? FD.fmt.date(per.from) : t('ME_DAY'))))); };
   const periodLabel = per => per.from === per.to ? FD.fmt.dateLong(per.from) : FD.fmt.date(per.from) + ' - ' + FD.fmt.date(per.to);
-  const tipHead = x => x.k === 'CAKE' ? tx('KPI_TIP_CAKE', { money: m0(x.money) }) : tx('KPI_TIP_' + x.k, { n: x.n });
+  const tipHead = x => x.k === 'CAKE' ? tx('KPI_TIP_CAKE_B', { n: x.n }) : tx('KPI_TIP_' + x.k, { n: x.n }); // no SAR on salesman tips
   const TIP_KPI = { UNVISITED: 'active', NOBUY: 'active', GROCERY: 'grocery', CAKE: 'cake', RANGE: 'cake', COLLECT: 'collect' };
   V.kpiStores = (vsr, tip) => FD.sheet.open({ title: tipHead(tip), render: () => h('div', { class: 'v-card' }, tip.stores.map(id => { const x = storeOf(id);
     return h('button', { type: 'button', class: 'list-row click', style: { width: '100%', textAlign: 'start' }, on: { click: () => { FD.sheet.close(); FD.go('#/vsr/' + vsr.id + '/store/' + id); } } },
-      h('div', { class: 'grow' }, h('div', { style: { fontWeight: 500 } }, FD.nameOf(x)), h('div', { class: 'small muted' }, tip.k === 'COLLECT' ? m0(x.overdue) : x.hood)), I('chevron-right', 's16')); })) });
+      h('div', { class: 'grow' }, h('div', { style: { fontWeight: 500 } }, FD.nameOf(x)), h('div', { class: 'small muted' }, x.hood)), I('chevron-right', 's16')); })) });
   // four tracks, each filled by progress toward its KPI (not by bonus earned)
   const kpiTracks = P => h('div', { class: 'pay-segs' }, KPI_KEYS.map(k => { const pr = Math.round(100 * FD.kpiProgress(P[k]));
-    return h('div', { class: 'pay-seg ' + KPI_TONE[P[k].status], 'aria-label': t('KPI_SHORT_' + k.toUpperCase()) + ' ' + FD.fmt.pct(pr) + ', ' + t(KPI_STATUS[P[k].status]) },
+    return h('div', { class: 'pay-seg ' + (KPI_TONE[P[k].status] || ''), 'aria-label': t('KPI_SHORT_' + k.toUpperCase()) + ' ' + FD.fmt.pct(pr) + (P[k].status ? ', ' + t(KPI_STATUS[P[k].status]) : '') },
       h('div', { class: 'pay-seg-track' }, h('i', { style: { width: pr + '%' } })), h('div', { class: 'pay-seg-l' }, t('KPI_SHORT_' + k.toUpperCase()))); }));
-  const onTrack = P => KPI_KEYS.filter(k => P[k].status !== 'AT_RISK').length;
+  // headline: KPIs met or on track, out of the KPIs that have a status; "Target not set" while the month has no target
+  const onTrack = P => KPI_KEYS.filter(k => P[k].status && P[k].status !== 'AT_RISK').length;
+  const headline = p => p.target ? tx('ME_KPI_ON_TRACK', { n: onTrack(p.parts), total: FD.fmt.num(KPI_KEYS.filter(k => p.parts[k].status).length) }) : t('ME_NO_TARGET');
   // consequences of missed plan visits and visits without a sale
   V.lostSheet = vsr => { const l = FD.lostThisMonth(st(), vsr.id, today());
     FD.sheet.open({ title: t('ME_LOST_LIST'), render: () => h('div', { class: 'v-card' }, 
@@ -744,7 +746,7 @@
     const stat = (n, label, tone, filt) => h('button', { type: 'button', class: 'me-stat', on: { click: openUps(filt) } }, h('b', { class: 'tabular' + (tone ? ' ' + tone : '') }, FD.fmt.num(n)), h('span', null, t(label)));
     const body = [
       card('pay-hero', meGo(vsr, 'kpi'), cardHead(t('ME_KPI_CARD')),
-        h('div', { class: 'pay-hero-n' }, tx('ME_KPI_ON_TRACK', { n: onTrack(P) })),
+        h('div', { class: 'pay-hero-n' }, headline(p)),
         h('div', { class: 'small' }, tx('ME_DAYS_LEFT', { n: p.daysLeft })),
         kpiTracks(P),
         top ? h('div', { class: 'me-next' }, h('b', null, tx('ME_NEXT', { tip: tipHead(top) }))) : null),
@@ -764,11 +766,9 @@
   V.meKpi = (vsr, p) => {
     const P = p.parts;
     const kpi = (k, line, side, done, goal) => h('div', { class: 'pay-part' },
-      h('div', { class: 'row between' }, h('b', null, t('KPI_' + k.toUpperCase())), P[k].goal === 0 ? null : FD.chip(t(KPI_STATUS[P[k].status]), KPI_TONE[P[k].status])),
+      h('div', { class: 'row between' }, h('b', null, t('KPI_' + k.toUpperCase())), P[k].status ? FD.chip(t(KPI_STATUS[P[k].status]), KPI_TONE[P[k].status]) : null),
       bar(done, goal, KPI_TONE[P[k].status]),
-      h('div', { class: 'row between small' }, h('span', null, line), side ? h('span', { class: 'muted' }, side) : null),
-      P[k].goal === 0 ? null : h('div', { class: 'small muted' }, P[k].pay != null ? (p.daysAll === p.daysLeft ? t('KPI_BONUS_LATER') : FD.payoutPct(P[k].projAch) >= 100 ? t('KPI_FULL_PACE') : tx('KPI_NEXT_BAND', { pct: [85, 90, 95, 100].find(b => b > Math.floor(P[k].projAch)) }))
-        : [t('KPI_PAY_WHEN_MET'), k === 'collect' ? ' · ' + t('KPI_OVERDUE_CLOSE') : '']));
+      h('div', { class: 'row between small' }, h('span', null, line), side ? h('span', { class: 'muted' }, side) : null)); // % and words only: no bonus line (bonus pending)
     const sales = k => kpi(k, P[k].goal ? tx('KPI_PCT_LINE', { pct: pc(P[k].done, P[k].goal) }) : t('ME_NO_TARGET'), P[k].status === 'DONE' || !P[k].goal ? null : t(P[k].needDay > P[k].goal / p.daysAll ? 'KPI_NEED_MORE' : 'KPI_NEED_KEEP'), P[k].done, P[k].goal);
     const tipRow = x => {
       const go = x.k === 'CAKE' ? () => FD.go('#/vsr/' + vsr.id + '/today') : () => V.kpiStores(vsr, x); // cake is sold through today's offers
@@ -780,10 +780,10 @@
     };
     return sub(vsr, t('ME_KPI_CARD'), tx('ME_DAYS_LEFT', { n: p.daysLeft }), [
       h('div', { class: 'v-card pay-hero', style: { marginTop: '4px' } },
-        h('div', { class: 'pay-hero-n' }, tx('ME_KPI_ON_TRACK', { n: onTrack(P) })), kpiTracks(P)),
+        h('div', { class: 'pay-hero-n' }, headline(p)), kpiTracks(P)),
       h('div', { class: 'v-card', style: { marginTop: '10px' } }, sales('cake'), sales('grocery'),
-        kpi('active', tx('KPI_ACTIVE_LINE', { done: FD.fmt.num(P.active.done), need: FD.fmt.num(P.active.need) }), P.active.status === 'DONE' ? null : tx('KPI_ACTIVE_LEFT', { n: P.active.need - P.active.done }), P.active.done, P.active.need),
-        kpi('collect', tx('KPI_OVERDUE', { money: m0(P.collect.overdue) }), tx('KPI_LIMIT', { money: m0(P.collect.limit) }), FD.kpiProgress(P.collect), 1)), // bar = progress, like the other KPIs
+        kpi('active', P.active.need ? tx('KPI_ACTIVE_LINE', { done: FD.fmt.num(P.active.done), need: FD.fmt.num(P.active.need) }) : t('ME_NO_TARGET'), !P.active.status || P.active.status === 'DONE' ? null : tx('KPI_ACTIVE_LEFT', { n: P.active.need - P.active.done }), P.active.done, P.active.need),
+        kpi('collect', tx('KPI_OVERDUE_PCT', { pct: Math.floor(100 * P.collect.overduePct) }), null, FD.kpiProgress(P.collect), 1)), // bar = progress, like the other KPIs
       // upsells on their own line: sales they added this month, opens the list
       (() => { const m1 = today().slice(0, 8) + '01', ups = st().recs.filter(x => x.vsr === vsr.id && FD.isUpsell(x) && x.date >= m1 && x.date < today());
         return h('button', { type: 'button', class: 'v-card list-row click', style: { marginTop: '10px', width: '100%', textAlign: 'start' }, on: { click: () => { L['vsr:mePeriod'] = 'MONTH'; L['vsr:upsFilter'] = 'ALL'; meGo(vsr, 'upsells')(); } } },

@@ -72,7 +72,7 @@
   const bucketOf = code => (FD.sku(code) || {}).category === 'other' ? 'grocery' : 'cake';
   const kpi = (st, vsrId, d) => FD.cached('kpiS', st, vsrId + d, () => FD.kpiStatus(st, vsrId, d));
   // bonus change on one sales bucket when `extra` SAR of sales is added to its month-end pace
-  const bonusDelta = (part, k, extra) => part.goal ? FD.BONUS[k] * (FD.payoutPct(part.projAch + 100 * extra / part.goal) - FD.payoutPct(part.projAch)) / 100 : 0;
+  const bonusDelta = (part, k, extra) => FD.BONUS_PENDING ? 0 : part.goal ? FD.BONUS[k] * (FD.payoutPct(part.projAch + 100 * extra / part.goal) - FD.payoutPct(part.projAch)) / 100 : 0;
   FD.bonusDelta = bonusDelta;
   const saleValue = rec => (rec.qtyModified ?? rec.qty) * FD.sku(rec.sku).cost; // ex-VAT, like the sales KPIs
 
@@ -115,7 +115,7 @@
       }
       const count = k => rows.filter(r => r.kind === k).length;
       return { rows: rows.sort((a, b) => b.date.localeCompare(a.date)), missed: count('MISSED'), noSale: count('NOSALE'),
-        storesAtRisk: kpi(st, vsrId, d).parts.active.status === 'AT_RISK' ? FD.BONUS.active : 0 };
+        storesAtRisk: kpi(st, vsrId, d).parts.active.status === 'AT_RISK' };
     });
   };
 

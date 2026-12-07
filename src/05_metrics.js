@@ -391,8 +391,14 @@
 (function () {
   const FD = globalThis.FD;
   const E = (en, ar) => ({ en, ar });
-  // Monthly gross-sales target per route, FACT_SALES_TARGET_NEW period 202604 (latest shared).
-  FD.ROUTE_TARGET = { RYD_01: 84250, RYD_02: 83707, RYD_03: 78208, RYD_04: 75396, RYD_05: 82427, RYD_06: 74910, RYD_07: 43404, RYD_08: 79412, RYD_09: 83226, RYD_10: 83826, RYD_11: 85501 };
+  // Monthly targets per route (Americana, Dec 2026): Cake and Canned sales value (gross ex-VAT, SAR) and stores to invoice.
+  // A route with no row for the month shows "Target not set".
+  const DEC = { RYD_01: { cake: 52131, canned: 10187, active: 97 }, RYD_03: { cake: 51187, canned: 10001, active: 92 }, RYD_06: { cake: 51524, canned: 10472, active: 92 } };
+  // ponytail: demo stand-in, the mockup's Sep-Oct data months reuse the December rows so the KPI screens have targets; drop when the mockup data reaches December.
+  FD.MONTH_TARGETS = { '2026-09': DEC, '2026-10': DEC, '2026-12': DEC };
+  FD.monthTarget = (route, iso) => { const r = (FD.MONTH_TARGETS[String(iso).slice(0, 7)] || {})[route]; return r ? Object.assign({ total: r.cake + r.canned }, r) : null; };
+  // bonus amounts stay empty until Finance confirms the bonus rules
+  FD.BONUS_PENDING = true;
   // ponytail: Americana's SAR 2,500 worked example, sales part split 70/30 cake/grocery and each part needing 100%. Swap for real per-salesman bonus sheets when shared.
   FD.BONUS = { cake: 1225, grocery: 525, active: 375, collect: 375 };
   FD.KPI_RULE = { cakeShare: 0.7, activePct: 0.9, overdueMax: 0.1 };
@@ -400,7 +406,7 @@
   Object.assign(FD.CATALOG, {
     ME_UPDATED: E('Updated to {date}', 'آخر تحديث {date}'),
     ME_KPI_CARD: E('My KPIs this month', 'مؤشراتي هذا الشهر'),
-    ME_KPI_ON_TRACK: E('{n} of 4 on track', '{n} من ٤ على المسار'),
+    ME_KPI_ON_TRACK: E('{n} of {total} on track', '{n} من {total} على المسار'),
     ME_DAYS_LEFT: E('{n} days left', 'باقي {n} أيام'),
     ME_BONUS_EXPECTED: E('Est. bonus {money} of {total}', 'المكافأة التقديرية {money} من {total}'),
     ME_NEXT: E('Next: {tip}', 'التالي: {tip}'),
@@ -443,6 +449,7 @@
     KPI_ACTIVE_LEFT: E('{n} to go', 'باقي {n}'),
     KPI_OVERDUE: E('Overdue {money}', 'متأخر {money}'),
     KPI_LIMIT: E('Limit {money}', 'الحد {money}'),
+    KPI_OVERDUE_PCT: E('Overdue {pct}% · Limit 10%', 'متأخر {pct}٪ · الحد ١٠٪'),
     KPI_BONUS_WHEN_MET: E('Bonus {money} when met', 'المكافأة {money} عند التحقيق'),
     KPI_TIP_RANGE: E('Add 1 new product in {n} stores', 'أضف منتجاً جديداً واحداً في {n} محلات'),
     KPI_RANGE: E('Range per store', 'التشكيلة لكل محل'),
@@ -481,10 +488,11 @@
 
   // Sales against the route target for any date range; the day target is the month target over that month's selling days.
   FD.periodSales = function (st, vsrId, from, to) {
-    const vsr = st.world.vsrs.find(v => v.id === vsrId), month = FD.ROUTE_TARGET[vsr.route] || 0;
+    const vsr = st.world.vsrs.find(v => v.id === vsrId);
     const xs = st.orders.filter(o => o.vsr === vsrId && o.date >= from && o.date <= to && o.value > 0);
+    // each day uses its own month's target; days in a month with no target add nothing
     let target = 0, days = 0;
-    for (let d = from; d <= to; d = FD.addDays(d, 1)) if (FD.isSellingDay(d)) { days++; target += month / countSelling(d.slice(0, 8) + '01', monthEnd(d)); }
+    for (let d = from; d <= to; d = FD.addDays(d, 1)) if (FD.isSellingDay(d)) { days++; const mt = FD.monthTarget(vsr.route, d); if (mt) target += mt.total / countSelling(d.slice(0, 8) + '01', monthEnd(d)); }
     return { sales: sum(xs), target, days, orders: new Set(xs.map(o => o.store + o.date)).size };
   };
 
@@ -505,7 +513,7 @@
   // Where a salesman stands on each monthly KPI, plus the actions that protect the most bonus.
   FD.kpiStatus = function (st, vsrId, d) {
     const vsr = st.world.vsrs.find(v => v.id === vsrId);
-    const target = FD.ROUTE_TARGET[vsr.route] || 0;
+    const mt = FD.monthTarget(vsr.route, d), target = mt ? mt.total : 0;
     const m0 = d.slice(0, 8) + '01', yday = prevSellingDay(d);
     const daysAll = countSelling(m0, monthEnd(d)), daysGone = countSelling(m0, FD.addDays(d, -1)), daysLeft = Math.max(1, daysAll - daysGone);
     const orders = st.orders.filter(o => o.vsr === vsrId && o.date >= m0 && o.date <= d && o.value > 0);
@@ -513,11 +521,12 @@
     const pace = (xs, goal) => { const done = sum(xs), before = sum(xs.filter(o => o.date < d)), perDay = daysGone ? before / daysGone : 0;
       const proj = before + perDay * daysLeft;
       const projAch = goal ? 100 * Math.max(done, proj) / goal : 0;
-      return { done, goal, perDay, needDay: Math.max(0, goal - before) / daysLeft, projAch, status: done >= goal ? 'DONE' : proj >= goal ? 'ON_TRACK' : 'AT_RISK' }; };
-    const cake = pace(orders.filter(o => !isGrocery(o.sku)), target * FD.KPI_RULE.cakeShare);
-    const grocery = pace(orders.filter(o => isGrocery(o.sku)), target * (1 - FD.KPI_RULE.cakeShare));
-    // sales buckets pay by the tier table at the month-end pace
-    cake.pay = FD.BONUS.cake * FD.payoutPct(cake.projAch) / 100; grocery.pay = FD.BONUS.grocery * FD.payoutPct(grocery.projAch) / 100;
+      return { done, goal, perDay, needDay: Math.max(0, goal - before) / daysLeft, projAch, status: !goal ? null : done >= goal ? 'DONE' : proj >= goal ? 'ON_TRACK' : 'AT_RISK' }; };
+    // Canned = canned food products; every other product counts to Cake (Impulse)
+    const cake = pace(orders.filter(o => !isGrocery(o.sku)), mt ? mt.cake : 0);
+    const grocery = pace(orders.filter(o => isGrocery(o.sku)), mt ? mt.canned : 0);
+    // bonus amounts stay empty while FD.BONUS_PENDING (Finance has not confirmed the bonus rules)
+    cake.pay = grocery.pay = null;
 
     // monthly JP = stores on his plan this month so far (weekly cycles cover the month); falls back to assigned stores before the first plan
     const planned = new Set(st.visits.filter(v => v.vsr === vsrId && !v.offPlan && v.date >= m0 && v.date <= monthEnd(d)).map(v => v.store));
@@ -526,10 +535,10 @@
     const bought = new Set(orders.map(o => o.store));
     const seen = new Set(st.visits.filter(v => v.vsr === vsrId && v.status === 'DONE' && v.date >= m0 && v.date <= d).map(v => v.store));
     // off-plan invoices count too (Americana, 28 Oct): the target is 90% of the plan, any invoiced store counts
-    const need = Math.ceil(jp.length * FD.KPI_RULE.activePct), invoiced = bought.size;
+    const need = mt ? mt.active : 0, invoiced = bought.size;
     // each JP store is planned at least once a month, so stores not yet visited are still reachable
     const reachable = invoiced + jp.filter(s => !seen.has(s.id) && !bought.has(s.id)).length * 0.9;
-    const active = { done: invoiced, need, jp: jp.length, status: invoiced >= need ? 'DONE' : reachable >= need ? 'ON_TRACK' : 'AT_RISK' };
+    const active = { done: invoiced, need, jp: jp.length, status: !need ? null : invoiced >= need ? 'DONE' : reachable >= need ? 'ON_TRACK' : 'AT_RISK' };
 
     const mine = st.world.stores.filter(s => s.vsr === vsrId);
     const owed = mine.reduce((a, s) => a + (s.openAr || 0), 0);
@@ -538,15 +547,15 @@
     const collect = { owed, overduePct, overdue: overduePct * owed, limit: FD.KPI_RULE.overdueMax * owed, toCollect: FD.vanCredit(st, vsrId).toCollect, status: overduePct < FD.KPI_RULE.overdueMax ? 'ON_TRACK' : 'AT_RISK' };
 
     const parts = { cake, grocery, active, collect };
-    const pot = Object.values(FD.BONUS).reduce((a, b) => a + b, 0);
-    const likely = cake.pay + grocery.pay + ['active', 'collect'].reduce((a, k) => a + (parts[k].status === 'AT_RISK' ? 0 : FD.BONUS[k]), 0);
+    const pot = null, likely = null; // bonus pending
 
     const yOrders = st.orders.filter(o => o.vsr === vsrId && o.date === yday && o.value > 0);
     const yesterday = { date: yday, sales: sum(yOrders), target: target / daysAll, stores: new Set(yOrders.map(o => o.store)).size };
     const drops = new Set(orders.map(o => o.store + o.date)).size, avgOrder = drops ? sum(orders) / drops : 0;
 
     // actions, behind KPIs first then biggest bonus; each names the stores to act on
-    const stake = k => parts[k].status === 'DONE' ? 0 : FD.BONUS[k], risk = k => parts[k].status === 'AT_RISK';
+    // FD.BONUS only orders the tips (bigger part of the plan first); no amount is shown
+    const stake = k => !parts[k].status || parts[k].status === 'DONE' ? 0 : FD.BONUS[k], risk = k => parts[k].status === 'AT_RISK';
     const tips = [];
     if (active.status !== 'DONE') {
       const unvisited = jp.filter(s => !seen.has(s.id) && !bought.has(s.id)), noBuy = jp.filter(s => seen.has(s.id) && !bought.has(s.id));

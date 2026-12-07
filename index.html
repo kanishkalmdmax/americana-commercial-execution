@@ -4523,8 +4523,14 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
 (function () {
   const FD = globalThis.FD;
   const E = (en, ar) => ({ en, ar });
-  // Monthly gross-sales target per route, FACT_SALES_TARGET_NEW period 202604 (latest shared).
-  FD.ROUTE_TARGET = { RYD_01: 84250, RYD_02: 83707, RYD_03: 78208, RYD_04: 75396, RYD_05: 82427, RYD_06: 74910, RYD_07: 43404, RYD_08: 79412, RYD_09: 83226, RYD_10: 83826, RYD_11: 85501 };
+  // Monthly targets per route (Americana, Dec 2026): Cake and Canned sales value (gross ex-VAT, SAR) and stores to invoice.
+  // A route with no row for the month shows "Target not set".
+  const DEC = { RYD_01: { cake: 52131, canned: 10187, active: 97 }, RYD_03: { cake: 51187, canned: 10001, active: 92 }, RYD_06: { cake: 51524, canned: 10472, active: 92 } };
+  // ponytail: demo stand-in, the mockup's Sep-Oct data months reuse the December rows so the KPI screens have targets; drop when the mockup data reaches December.
+  FD.MONTH_TARGETS = { '2026-09': DEC, '2026-10': DEC, '2026-12': DEC };
+  FD.monthTarget = (route, iso) => { const r = (FD.MONTH_TARGETS[String(iso).slice(0, 7)] || {})[route]; return r ? Object.assign({ total: r.cake + r.canned }, r) : null; };
+  // bonus amounts stay empty until Finance confirms the bonus rules
+  FD.BONUS_PENDING = true;
   // ponytail: Americana's SAR 2,500 worked example, sales part split 70/30 cake/grocery and each part needing 100%. Swap for real per-salesman bonus sheets when shared.
   FD.BONUS = { cake: 1225, grocery: 525, active: 375, collect: 375 };
   FD.KPI_RULE = { cakeShare: 0.7, activePct: 0.9, overdueMax: 0.1 };
@@ -4532,7 +4538,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   Object.assign(FD.CATALOG, {
     ME_UPDATED: E('Updated to {date}', 'آخر تحديث {date}'),
     ME_KPI_CARD: E('My KPIs this month', 'مؤشراتي هذا الشهر'),
-    ME_KPI_ON_TRACK: E('{n} of 4 on track', '{n} من ٤ على المسار'),
+    ME_KPI_ON_TRACK: E('{n} of {total} on track', '{n} من {total} على المسار'),
     ME_DAYS_LEFT: E('{n} days left', 'باقي {n} أيام'),
     ME_BONUS_EXPECTED: E('Est. bonus {money} of {total}', 'المكافأة التقديرية {money} من {total}'),
     ME_NEXT: E('Next: {tip}', 'التالي: {tip}'),
@@ -4575,6 +4581,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     KPI_ACTIVE_LEFT: E('{n} to go', 'باقي {n}'),
     KPI_OVERDUE: E('Overdue {money}', 'متأخر {money}'),
     KPI_LIMIT: E('Limit {money}', 'الحد {money}'),
+    KPI_OVERDUE_PCT: E('Overdue {pct}% · Limit 10%', 'متأخر {pct}٪ · الحد ١٠٪'),
     KPI_BONUS_WHEN_MET: E('Bonus {money} when met', 'المكافأة {money} عند التحقيق'),
     KPI_TIP_RANGE: E('Add 1 new product in {n} stores', 'أضف منتجاً جديداً واحداً في {n} محلات'),
     KPI_RANGE: E('Range per store', 'التشكيلة لكل محل'),
@@ -4613,10 +4620,11 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
 
   // Sales against the route target for any date range; the day target is the month target over that month's selling days.
   FD.periodSales = function (st, vsrId, from, to) {
-    const vsr = st.world.vsrs.find(v => v.id === vsrId), month = FD.ROUTE_TARGET[vsr.route] || 0;
+    const vsr = st.world.vsrs.find(v => v.id === vsrId);
     const xs = st.orders.filter(o => o.vsr === vsrId && o.date >= from && o.date <= to && o.value > 0);
+    // each day uses its own month's target; days in a month with no target add nothing
     let target = 0, days = 0;
-    for (let d = from; d <= to; d = FD.addDays(d, 1)) if (FD.isSellingDay(d)) { days++; target += month / countSelling(d.slice(0, 8) + '01', monthEnd(d)); }
+    for (let d = from; d <= to; d = FD.addDays(d, 1)) if (FD.isSellingDay(d)) { days++; const mt = FD.monthTarget(vsr.route, d); if (mt) target += mt.total / countSelling(d.slice(0, 8) + '01', monthEnd(d)); }
     return { sales: sum(xs), target, days, orders: new Set(xs.map(o => o.store + o.date)).size };
   };
 
@@ -4637,7 +4645,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   // Where a salesman stands on each monthly KPI, plus the actions that protect the most bonus.
   FD.kpiStatus = function (st, vsrId, d) {
     const vsr = st.world.vsrs.find(v => v.id === vsrId);
-    const target = FD.ROUTE_TARGET[vsr.route] || 0;
+    const mt = FD.monthTarget(vsr.route, d), target = mt ? mt.total : 0;
     const m0 = d.slice(0, 8) + '01', yday = prevSellingDay(d);
     const daysAll = countSelling(m0, monthEnd(d)), daysGone = countSelling(m0, FD.addDays(d, -1)), daysLeft = Math.max(1, daysAll - daysGone);
     const orders = st.orders.filter(o => o.vsr === vsrId && o.date >= m0 && o.date <= d && o.value > 0);
@@ -4645,11 +4653,12 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     const pace = (xs, goal) => { const done = sum(xs), before = sum(xs.filter(o => o.date < d)), perDay = daysGone ? before / daysGone : 0;
       const proj = before + perDay * daysLeft;
       const projAch = goal ? 100 * Math.max(done, proj) / goal : 0;
-      return { done, goal, perDay, needDay: Math.max(0, goal - before) / daysLeft, projAch, status: done >= goal ? 'DONE' : proj >= goal ? 'ON_TRACK' : 'AT_RISK' }; };
-    const cake = pace(orders.filter(o => !isGrocery(o.sku)), target * FD.KPI_RULE.cakeShare);
-    const grocery = pace(orders.filter(o => isGrocery(o.sku)), target * (1 - FD.KPI_RULE.cakeShare));
-    // sales buckets pay by the tier table at the month-end pace
-    cake.pay = FD.BONUS.cake * FD.payoutPct(cake.projAch) / 100; grocery.pay = FD.BONUS.grocery * FD.payoutPct(grocery.projAch) / 100;
+      return { done, goal, perDay, needDay: Math.max(0, goal - before) / daysLeft, projAch, status: !goal ? null : done >= goal ? 'DONE' : proj >= goal ? 'ON_TRACK' : 'AT_RISK' }; };
+    // Canned = canned food products; every other product counts to Cake (Impulse)
+    const cake = pace(orders.filter(o => !isGrocery(o.sku)), mt ? mt.cake : 0);
+    const grocery = pace(orders.filter(o => isGrocery(o.sku)), mt ? mt.canned : 0);
+    // bonus amounts stay empty while FD.BONUS_PENDING (Finance has not confirmed the bonus rules)
+    cake.pay = grocery.pay = null;
 
     // monthly JP = stores on his plan this month so far (weekly cycles cover the month); falls back to assigned stores before the first plan
     const planned = new Set(st.visits.filter(v => v.vsr === vsrId && !v.offPlan && v.date >= m0 && v.date <= monthEnd(d)).map(v => v.store));
@@ -4658,10 +4667,10 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     const bought = new Set(orders.map(o => o.store));
     const seen = new Set(st.visits.filter(v => v.vsr === vsrId && v.status === 'DONE' && v.date >= m0 && v.date <= d).map(v => v.store));
     // off-plan invoices count too (Americana, 28 Oct): the target is 90% of the plan, any invoiced store counts
-    const need = Math.ceil(jp.length * FD.KPI_RULE.activePct), invoiced = bought.size;
+    const need = mt ? mt.active : 0, invoiced = bought.size;
     // each JP store is planned at least once a month, so stores not yet visited are still reachable
     const reachable = invoiced + jp.filter(s => !seen.has(s.id) && !bought.has(s.id)).length * 0.9;
-    const active = { done: invoiced, need, jp: jp.length, status: invoiced >= need ? 'DONE' : reachable >= need ? 'ON_TRACK' : 'AT_RISK' };
+    const active = { done: invoiced, need, jp: jp.length, status: !need ? null : invoiced >= need ? 'DONE' : reachable >= need ? 'ON_TRACK' : 'AT_RISK' };
 
     const mine = st.world.stores.filter(s => s.vsr === vsrId);
     const owed = mine.reduce((a, s) => a + (s.openAr || 0), 0);
@@ -4670,15 +4679,15 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     const collect = { owed, overduePct, overdue: overduePct * owed, limit: FD.KPI_RULE.overdueMax * owed, toCollect: FD.vanCredit(st, vsrId).toCollect, status: overduePct < FD.KPI_RULE.overdueMax ? 'ON_TRACK' : 'AT_RISK' };
 
     const parts = { cake, grocery, active, collect };
-    const pot = Object.values(FD.BONUS).reduce((a, b) => a + b, 0);
-    const likely = cake.pay + grocery.pay + ['active', 'collect'].reduce((a, k) => a + (parts[k].status === 'AT_RISK' ? 0 : FD.BONUS[k]), 0);
+    const pot = null, likely = null; // bonus pending
 
     const yOrders = st.orders.filter(o => o.vsr === vsrId && o.date === yday && o.value > 0);
     const yesterday = { date: yday, sales: sum(yOrders), target: target / daysAll, stores: new Set(yOrders.map(o => o.store)).size };
     const drops = new Set(orders.map(o => o.store + o.date)).size, avgOrder = drops ? sum(orders) / drops : 0;
 
     // actions, behind KPIs first then biggest bonus; each names the stores to act on
-    const stake = k => parts[k].status === 'DONE' ? 0 : FD.BONUS[k], risk = k => parts[k].status === 'AT_RISK';
+    // FD.BONUS only orders the tips (bigger part of the plan first); no amount is shown
+    const stake = k => !parts[k].status || parts[k].status === 'DONE' ? 0 : FD.BONUS[k], risk = k => parts[k].status === 'AT_RISK';
     const tips = [];
     if (active.status !== 'DONE') {
       const unvisited = jp.filter(s => !seen.has(s.id) && !bought.has(s.id)), noBuy = jp.filter(s => seen.has(s.id) && !bought.has(s.id));
@@ -5579,7 +5588,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   const bucketOf = code => (FD.sku(code) || {}).category === 'other' ? 'grocery' : 'cake';
   const kpi = (st, vsrId, d) => FD.cached('kpiS', st, vsrId + d, () => FD.kpiStatus(st, vsrId, d));
   // bonus change on one sales bucket when `extra` SAR of sales is added to its month-end pace
-  const bonusDelta = (part, k, extra) => part.goal ? FD.BONUS[k] * (FD.payoutPct(part.projAch + 100 * extra / part.goal) - FD.payoutPct(part.projAch)) / 100 : 0;
+  const bonusDelta = (part, k, extra) => FD.BONUS_PENDING ? 0 : part.goal ? FD.BONUS[k] * (FD.payoutPct(part.projAch + 100 * extra / part.goal) - FD.payoutPct(part.projAch)) / 100 : 0;
   FD.bonusDelta = bonusDelta;
   const saleValue = rec => (rec.qtyModified ?? rec.qty) * FD.sku(rec.sku).cost; // ex-VAT, like the sales KPIs
 
@@ -5622,7 +5631,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
       }
       const count = k => rows.filter(r => r.kind === k).length;
       return { rows: rows.sort((a, b) => b.date.localeCompare(a.date)), missed: count('MISSED'), noSale: count('NOSALE'),
-        storesAtRisk: kpi(st, vsrId, d).parts.active.status === 'AT_RISK' ? FD.BONUS.active : 0 };
+        storesAtRisk: kpi(st, vsrId, d).parts.active.status === 'AT_RISK' };
     });
   };
 
@@ -7890,7 +7899,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   const KPI_KEYS = ['cake', 'grocery', 'active', 'collect'];
   const m0 = n => FD.fmt.money0(n);
   const bar = (done, goal, tone) => h('div', { class: 'progress pay-bar' }, h('i', { class: tone, style: { width: Math.min(100, goal ? 100 * done / goal : 0) + '%' } }));
-  const pc = (v, goal) => goal ? Math.round(100 * v / goal) : 0; // salesman sees % of target, never SAR sales (Americana, 16 Nov)
+  const pc = (v, goal) => goal ? Math.floor(100 * v / goal) : 0; // salesman sees % of target, never SAR sales (Americana, 16 Nov)
   const vsTarget = (v, goal) => { const p = pc(v, goal);
     return p >= 100 ? h('span', { class: 'delta up' }, t('ME_TARGET_MET')) : h('span', { class: 'delta down' }, t('ME_NOT_MET')); };
   const pctBig = (v, goal, ofKey, noKey = 'ME_NO_TARGET') => h('div', { class: 'row between' }, h('span', { class: 'row', style: { gap: '6px', alignItems: 'baseline' } },
@@ -7913,16 +7922,18 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
       h('button', { type: 'button', class: 'me-pick' + (pick ? ' on' : ''), 'aria-label': t('ME_PICK'), on: { click: () => FD.datePick({ title: t('ME_PICK'), value: pick ? per.from : null, min: FD.HIST_START, max: FD.addDays(today(), -1), onPick: set }) } },
         I('calendar', 's16'), h('span', null, pick ? FD.fmt.date(per.from) : t('ME_DAY'))))); };
   const periodLabel = per => per.from === per.to ? FD.fmt.dateLong(per.from) : FD.fmt.date(per.from) + ' - ' + FD.fmt.date(per.to);
-  const tipHead = x => x.k === 'CAKE' ? tx('KPI_TIP_CAKE', { money: m0(x.money) }) : tx('KPI_TIP_' + x.k, { n: x.n });
+  const tipHead = x => x.k === 'CAKE' ? tx('KPI_TIP_CAKE_B', { n: x.n }) : tx('KPI_TIP_' + x.k, { n: x.n }); // no SAR on salesman tips
   const TIP_KPI = { UNVISITED: 'active', NOBUY: 'active', GROCERY: 'grocery', CAKE: 'cake', RANGE: 'cake', COLLECT: 'collect' };
   V.kpiStores = (vsr, tip) => FD.sheet.open({ title: tipHead(tip), render: () => h('div', { class: 'v-card' }, tip.stores.map(id => { const x = storeOf(id);
     return h('button', { type: 'button', class: 'list-row click', style: { width: '100%', textAlign: 'start' }, on: { click: () => { FD.sheet.close(); FD.go('#/vsr/' + vsr.id + '/store/' + id); } } },
-      h('div', { class: 'grow' }, h('div', { style: { fontWeight: 500 } }, FD.nameOf(x)), h('div', { class: 'small muted' }, tip.k === 'COLLECT' ? m0(x.overdue) : x.hood)), I('chevron-right', 's16')); })) });
+      h('div', { class: 'grow' }, h('div', { style: { fontWeight: 500 } }, FD.nameOf(x)), h('div', { class: 'small muted' }, x.hood)), I('chevron-right', 's16')); })) });
   // four tracks, each filled by progress toward its KPI (not by bonus earned)
   const kpiTracks = P => h('div', { class: 'pay-segs' }, KPI_KEYS.map(k => { const pr = Math.round(100 * FD.kpiProgress(P[k]));
-    return h('div', { class: 'pay-seg ' + KPI_TONE[P[k].status], 'aria-label': t('KPI_SHORT_' + k.toUpperCase()) + ' ' + FD.fmt.pct(pr) + ', ' + t(KPI_STATUS[P[k].status]) },
+    return h('div', { class: 'pay-seg ' + (KPI_TONE[P[k].status] || ''), 'aria-label': t('KPI_SHORT_' + k.toUpperCase()) + ' ' + FD.fmt.pct(pr) + (P[k].status ? ', ' + t(KPI_STATUS[P[k].status]) : '') },
       h('div', { class: 'pay-seg-track' }, h('i', { style: { width: pr + '%' } })), h('div', { class: 'pay-seg-l' }, t('KPI_SHORT_' + k.toUpperCase()))); }));
-  const onTrack = P => KPI_KEYS.filter(k => P[k].status !== 'AT_RISK').length;
+  // headline: KPIs met or on track, out of the KPIs that have a status; "Target not set" while the month has no target
+  const onTrack = P => KPI_KEYS.filter(k => P[k].status && P[k].status !== 'AT_RISK').length;
+  const headline = p => p.target ? tx('ME_KPI_ON_TRACK', { n: onTrack(p.parts), total: FD.fmt.num(KPI_KEYS.filter(k => p.parts[k].status).length) }) : t('ME_NO_TARGET');
   // consequences of missed plan visits and visits without a sale
   V.lostSheet = vsr => { const l = FD.lostThisMonth(st(), vsr.id, today());
     FD.sheet.open({ title: t('ME_LOST_LIST'), render: () => h('div', { class: 'v-card' }, 
@@ -7954,7 +7965,7 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     const stat = (n, label, tone, filt) => h('button', { type: 'button', class: 'me-stat', on: { click: openUps(filt) } }, h('b', { class: 'tabular' + (tone ? ' ' + tone : '') }, FD.fmt.num(n)), h('span', null, t(label)));
     const body = [
       card('pay-hero', meGo(vsr, 'kpi'), cardHead(t('ME_KPI_CARD')),
-        h('div', { class: 'pay-hero-n' }, tx('ME_KPI_ON_TRACK', { n: onTrack(P) })),
+        h('div', { class: 'pay-hero-n' }, headline(p)),
         h('div', { class: 'small' }, tx('ME_DAYS_LEFT', { n: p.daysLeft })),
         kpiTracks(P),
         top ? h('div', { class: 'me-next' }, h('b', null, tx('ME_NEXT', { tip: tipHead(top) }))) : null),
@@ -7974,11 +7985,9 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   V.meKpi = (vsr, p) => {
     const P = p.parts;
     const kpi = (k, line, side, done, goal) => h('div', { class: 'pay-part' },
-      h('div', { class: 'row between' }, h('b', null, t('KPI_' + k.toUpperCase())), P[k].goal === 0 ? null : FD.chip(t(KPI_STATUS[P[k].status]), KPI_TONE[P[k].status])),
+      h('div', { class: 'row between' }, h('b', null, t('KPI_' + k.toUpperCase())), P[k].status ? FD.chip(t(KPI_STATUS[P[k].status]), KPI_TONE[P[k].status]) : null),
       bar(done, goal, KPI_TONE[P[k].status]),
-      h('div', { class: 'row between small' }, h('span', null, line), side ? h('span', { class: 'muted' }, side) : null),
-      P[k].goal === 0 ? null : h('div', { class: 'small muted' }, P[k].pay != null ? (p.daysAll === p.daysLeft ? t('KPI_BONUS_LATER') : FD.payoutPct(P[k].projAch) >= 100 ? t('KPI_FULL_PACE') : tx('KPI_NEXT_BAND', { pct: [85, 90, 95, 100].find(b => b > Math.floor(P[k].projAch)) }))
-        : [t('KPI_PAY_WHEN_MET'), k === 'collect' ? ' · ' + t('KPI_OVERDUE_CLOSE') : '']));
+      h('div', { class: 'row between small' }, h('span', null, line), side ? h('span', { class: 'muted' }, side) : null)); // % and words only: no bonus line (bonus pending)
     const sales = k => kpi(k, P[k].goal ? tx('KPI_PCT_LINE', { pct: pc(P[k].done, P[k].goal) }) : t('ME_NO_TARGET'), P[k].status === 'DONE' || !P[k].goal ? null : t(P[k].needDay > P[k].goal / p.daysAll ? 'KPI_NEED_MORE' : 'KPI_NEED_KEEP'), P[k].done, P[k].goal);
     const tipRow = x => {
       const go = x.k === 'CAKE' ? () => FD.go('#/vsr/' + vsr.id + '/today') : () => V.kpiStores(vsr, x); // cake is sold through today's offers
@@ -7990,10 +7999,10 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
     };
     return sub(vsr, t('ME_KPI_CARD'), tx('ME_DAYS_LEFT', { n: p.daysLeft }), [
       h('div', { class: 'v-card pay-hero', style: { marginTop: '4px' } },
-        h('div', { class: 'pay-hero-n' }, tx('ME_KPI_ON_TRACK', { n: onTrack(P) })), kpiTracks(P)),
+        h('div', { class: 'pay-hero-n' }, headline(p)), kpiTracks(P)),
       h('div', { class: 'v-card', style: { marginTop: '10px' } }, sales('cake'), sales('grocery'),
-        kpi('active', tx('KPI_ACTIVE_LINE', { done: FD.fmt.num(P.active.done), need: FD.fmt.num(P.active.need) }), P.active.status === 'DONE' ? null : tx('KPI_ACTIVE_LEFT', { n: P.active.need - P.active.done }), P.active.done, P.active.need),
-        kpi('collect', tx('KPI_OVERDUE', { money: m0(P.collect.overdue) }), tx('KPI_LIMIT', { money: m0(P.collect.limit) }), FD.kpiProgress(P.collect), 1)), // bar = progress, like the other KPIs
+        kpi('active', P.active.need ? tx('KPI_ACTIVE_LINE', { done: FD.fmt.num(P.active.done), need: FD.fmt.num(P.active.need) }) : t('ME_NO_TARGET'), !P.active.status || P.active.status === 'DONE' ? null : tx('KPI_ACTIVE_LEFT', { n: P.active.need - P.active.done }), P.active.done, P.active.need),
+        kpi('collect', tx('KPI_OVERDUE_PCT', { pct: Math.floor(100 * P.collect.overduePct) }), null, FD.kpiProgress(P.collect), 1)), // bar = progress, like the other KPIs
       // upsells on their own line: sales they added this month, opens the list
       (() => { const m1 = today().slice(0, 8) + '01', ups = st().recs.filter(x => x.vsr === vsr.id && FD.isUpsell(x) && x.date >= m1 && x.date < today());
         return h('button', { type: 'button', class: 'v-card list-row click', style: { marginTop: '10px', width: '100%', textAlign: 'start' }, on: { click: () => { L['vsr:mePeriod'] = 'MONTH'; L['vsr:upsFilter'] = 'ALL'; meGo(vsr, 'upsells')(); } } },
@@ -10106,22 +10115,24 @@ button.me-pick { border: 0; font: inherit; font-size: 13px; } .me-pick:not(.on) 
   const KEYS = ['cake', 'grocery', 'active', 'collect'];
   const TONE = { DONE: 'good', ON_TRACK: 'good', AT_RISK: 'bad' };
   const OVERDUE_PCT = x => 100 * x.overduePct; // overdue share as a percent, against the 10% limit
-  const tipHead = x => x.k === 'CAKE' ? tx('KPI_TIP_CAKE', { money: m0(x.money) }) : tx('KPI_TIP_' + x.k, { n: x.n });
-  const tipSlots = x => x.k === 'CAKE' ? { money: Math.round(x.money) } : { n: x.n };
+  // the tip goes to the salesman's chat, so it carries no SAR
+  const tipKey = x => x.k === 'CAKE' ? 'KPI_TIP_CAKE_B' : 'KPI_TIP_' + x.k;
+  const tipHead = x => tx(tipKey(x), { n: x.n });
+  const tipSlots = x => ({ n: x.n });
 
   S.kpiTeam = () => {
     const s = st(), d = today(), ids = S.fvans();
     const rows = s.world.vsrs.filter(v => v.kind === 'sales' && (!ids || ids.includes(v.id))).map(v => {
       const p = FD.kpiStatus(s, v.id, d), l = FD.lostThisMonth(s, v.id, d);
-      return { v, p, l, on: KEYS.filter(k => p.parts[k].status !== 'AT_RISK').length };
+      return { v, p, l, on: KEYS.filter(k => p.parts[k].status && p.parts[k].status !== 'AT_RISK').length, total: KEYS.filter(k => p.parts[k].status).length };
     });
     const kcell = k => ({ key: k, label: t(k === 'collect' ? 'L_COL_OVERDUE' : 'KPI_SHORT_' + k.toUpperCase()), num: true, sort: (a, b) => FD.kpiProgress(a.p.parts[k]) - FD.kpiProgress(b.p.parts[k]),
-      render: x => FD.chip(FD.fmt.pct(Math.round(k === 'collect' ? OVERDUE_PCT(x.p.parts[k]) : 100 * FD.kpiProgress(x.p.parts[k]))), TONE[x.p.parts[k].status]) });
-    const sendTip = x => { const tip = x.p.tips[0]; FD.dx('TIP_SEND', { vsr: x.v.id, tpl: 'KPI_TIP_' + tip.k, slots: tipSlots(tip) }); FD.toast('S_SENT', { vsrId: x.v.id }); FD.render(); };
-    const table = FD.table({ id: 'kpiTeam', rows, defaultSort: ['bonus', 'asc'], onRow: x => FD.go('#/sup/team/' + x.v.id), columns: [
-      { key: 'n', label: t('L_COL_VSR'), sort: (a, b) => FD.nameOf(a.v).localeCompare(FD.nameOf(b.v)), render: x => h('div', null, h('b', null, FD.nameOf(x.v)), h('div', { class: 'small muted' }, tx('ME_KPI_ON_TRACK', { n: x.on }))) },
+      render: x => !x.p.parts[k].status ? '—' : FD.chip(FD.fmt.pct(Math.floor(k === 'collect' ? OVERDUE_PCT(x.p.parts[k]) : 100 * FD.kpiProgress(x.p.parts[k]))), TONE[x.p.parts[k].status]) });
+    const sendTip = x => { const tip = x.p.tips[0]; FD.dx('TIP_SEND', { vsr: x.v.id, tpl: tipKey(tip), slots: tipSlots(tip) }); FD.toast('S_SENT', { vsrId: x.v.id }); FD.render(); };
+    const table = FD.table({ id: 'kpiTeam', rows, defaultSort: ['n', 'asc'], onRow: x => FD.go('#/sup/team/' + x.v.id), columns: [
+      { key: 'n', label: t('L_COL_VSR'), sort: (a, b) => FD.nameOf(a.v).localeCompare(FD.nameOf(b.v)), render: x => h('div', null, h('b', null, FD.nameOf(x.v)), h('div', { class: 'small muted' }, (x.p.target ? tx('ME_KPI_ON_TRACK', { n: x.on, total: FD.fmt.num(x.total) }) : t('ME_NO_TARGET')))) },
       ...KEYS.map(kcell),
-      { key: 'bonus', label: t('L_COL_BONUS'), num: true, sort: (a, b) => a.p.likely - b.p.likely, render: x => h('div', null, h('b', { class: 'tabular' }, m0(x.p.likely)), h('div', { class: 'small muted' }, tx('L_KPI_OF', { total: m0(x.p.pot) }))) },
+      { key: 'bonus', label: t('L_COL_BONUS'), num: true, nosort: true, render: x => x.p.likely == null ? '—' : m0(x.p.likely) }, // empty while bonus pending
       { key: 'lost', label: t('L_COL_LOST'), num: true, sort: (a, b) => a.l.rows.length - b.l.rows.length, render: x => x.l.rows.length ? h('div', { class: 'small' }, t('ME_LOST_MISSED_TAG'), ' ', h('b', { class: 'tabular' }, FD.fmt.num(x.l.missed)), ' · ', t('ME_LOST_NOSALE_TAG'), ' ', h('b', { class: 'tabular' }, FD.fmt.num(x.l.noSale))) : '—' },
       { key: 'next', label: t('L_COL_NEXT'), nosort: true, render: x => x.p.tips[0] ? h('div', { class: 'stack', style: { gap: '6px' } }, h('span', { class: 'small' }, tipHead(x.p.tips[0])),
         h('span', { class: 'row wrap', style: { gap: '6px' } }, FD.btn(t('L_SEND_KPI_TIP'), () => sendTip(x), 'secondary sm', 'send'), FD.btn(t('L_MSG_SALESMAN'), () => FD.chatPopup({ type: 'vsr', id: x.v.id }, 'SUP'), 'ghost sm', 'message'))) : h('span', { class: 'small muted' }, t('KPI_MET')) }] });
